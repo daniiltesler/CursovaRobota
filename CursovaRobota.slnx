@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="CursovaRobota/CursovaRobota.vcxproj" Id="ce4a3fc6-2d11-434c-ba92-185800e7ae06" />
+</Solution>
