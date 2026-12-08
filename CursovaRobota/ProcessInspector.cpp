@@ -402,37 +402,12 @@ ProcessArch ProcessInspector::DetectProcessArchitecture(HANDLE hProcess) {
         return ProcessArch::Unknown;
     }
 
-    // Динамічно беремо IsWow64Process2 з kernel32.dll для стабільної роботи на будь-якій збірці Windows 10/11
-    using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
-    static IsWow64Process2Fn pIsWow64Process2 = reinterpret_cast<IsWow64Process2Fn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2")
-        );
-
-    if (pIsWow64Process2 != nullptr) {
-        USHORT processMachine = IMAGE_FILE_MACHINE_UNKNOWN;
-        USHORT nativeMachine = IMAGE_FILE_MACHINE_UNKNOWN;
-
-        if (pIsWow64Process2(hProcess, &processMachine, &nativeMachine)) {
-            // Якщо processMachine == UNKNOWN, процес працює нативно без шару WOW64
-            USHORT actualMachine = (processMachine == IMAGE_FILE_MACHINE_UNKNOWN)
-                ? nativeMachine
-                : processMachine;
-
-            switch (actualMachine) {
-            case IMAGE_FILE_MACHINE_I386:  return ProcessArch::X86;
-            case IMAGE_FILE_MACHINE_AMD64: return ProcessArch::X64;
-            case IMAGE_FILE_MACHINE_ARM64: return ProcessArch::Arm64;
-            default:                       return ProcessArch::Unknown;
-            }
-        }
-    }
-
-    // Резервний механізм, якщо IsWow64Process2 недоступна
     BOOL isWow64 = FALSE;
     if (IsWow64Process(hProcess, &isWow64)) {
         if (isWow64) {
             return ProcessArch::X86;
         }
+
         SYSTEM_INFO si{};
         GetNativeSystemInfo(&si);
         if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64) {

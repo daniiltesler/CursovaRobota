@@ -14,7 +14,6 @@
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 
-// Оголошення стандартного обробника Win32-повідомлень із бекенду Dear ImGui
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
     HWND hWnd,
     UINT msg,
@@ -24,7 +23,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
 
 namespace {
 
-    // Глобальні ресурси DirectX 11
+    // Ресурси DirectX 11
     ID3D11Device* g_pd3dDevice = nullptr;
     ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
     IDXGISwapChain* g_pSwapChain = nullptr;
@@ -87,7 +86,7 @@ namespace {
             &g_pd3dDeviceContext
         );
 
-        // Резервний програмний драйвер WARP, якщо відеодрайвер недоступний (наприклад, у ВМ)
+        // Якщо апаратний драйвер недоступний, пробуємо програмний WARP
         if (hr == DXGI_ERROR_UNSUPPORTED) {
             hr = D3D11CreateDeviceAndSwapChain(
                 nullptr,
@@ -134,40 +133,22 @@ namespace {
         return (attrs != INVALID_FILE_ATTRIBUTES) && ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
     }
 
-    // Підвантаження системного шрифту з підтримкою української кирилиці
+    // Підвантаження системного шрифту з підтримкою кирилиці
     void LoadCyrillicUiFont(ImGuiIO& io) {
-        const char* candidates[] = {
+        const char* fonts[] = {
             "C:\\Windows\\Fonts\\segoeui.ttf",
             "C:\\Windows\\Fonts\\arial.ttf",
             "C:\\Windows\\Fonts\\tahoma.ttf"
         };
 
-        const char* chosenFont = nullptr;
-        for (const char* path : candidates) {
+        for (const char* path : fonts) {
             if (FileExistsA(path)) {
-                chosenFont = path;
-                break;
+                io.Fonts->AddFontFromFileTTF(path, 17.0f);
+                return;
             }
         }
 
-        if (chosenFont == nullptr) {
-            io.Fonts->AddFontDefault();
-            return;
-        }
-
-#if IMGUI_VERSION_NUM >= 19200
-        // У нових версіях Dear ImGui (1.92+) атлас шрифтів динамічний і підхоплює кирилицю автоматично
-        io.Fonts->AddFontFromFileTTF(chosenFont, 17.0f);
-#else
-        // Для старіших версій ImGui явно вказуємо діапазони: латиниця + українська кирилиця + тире/лапки
-        static const ImWchar kCyrillicRanges[] = {
-            0x0020, 0x00FF,
-            0x0400, 0x052F,
-            0x2010, 0x2027,
-            0
-        };
-        io.Fonts->AddFontFromFileTTF(chosenFont, 17.0f, nullptr, kCyrillicRanges);
-#endif
+        io.Fonts->AddFontDefault();
     }
 
     LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -185,7 +166,6 @@ namespace {
             return 0;
 
         case WM_SYSCOMMAND:
-            // Вимикаємо меню ALT, щоб не перехоплювало фокус у Dear ImGui
             if ((wParam & 0xfff0) == SC_KEYMENU) {
                 return 0;
             }
@@ -204,12 +184,11 @@ namespace {
 
 } // namespace
 
-int WINAPI wWinMain(
-    HINSTANCE hInstance,
-    HINSTANCE /*hPrevInstance*/,
-    PWSTR /*lpCmdLine*/,
-    int /*nCmdShow*/
-) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
+    (void)hPrevInstance;
+    (void)lpCmdLine;
+    (void)nCmdShow;
+
     ImGui_ImplWin32_EnableDpiAwareness();
 
     WNDCLASSEXW wc{};
@@ -221,13 +200,13 @@ int WINAPI wWinMain(
     wc.lpszClassName = L"WindowTitleInspectorClass";
 
     if (!RegisterClassExW(&wc)) {
-        MessageBoxW(nullptr, L"Не вдалося зареєструвати клас вікна Win32.", L"Помилка запуску", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Не вдалося зареєструвати клас вікна.", L"Помилка", MB_ICONERROR);
         return 1;
     }
 
     HWND hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"Інспектор вікон Windows — HWND / PID / TID",
+        L"Інспектор вікон Windows - HWND / PID / TID",
         WS_OVERLAPPEDWINDOW,
         100, 80,
         1320, 820,
@@ -246,28 +225,25 @@ int WINAPI wWinMain(
         CleanupDeviceD3D();
         DestroyWindow(hwnd);
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
-        MessageBoxW(nullptr, L"Не вдалося ініціалізувати DirectX 11.", L"Помилка графіки", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Помилка ініціалізації DirectX 11.", L"Помилка", MB_ICONERROR);
         return 1;
     }
 
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
-    // Ініціалізація Dear ImGui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr; // не створюємо зайвий файл imgui.ini поруч із .exe
+    io.IniFilename = nullptr;
 
     LoadCyrillicUiFont(io);
 
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
-    // Створюємо основні системні модулі курсового проєкту
     PrivilegeManager privilegeManager;
-    // Якщо програма запущена від імені адміністратора, одразу активуємо SeDebugPrivilege
     if (privilegeManager.IsRunningAsAdmin()) {
         privilegeManager.EnableDebugPrivilege();
     }
@@ -282,7 +258,7 @@ int WINAPI wWinMain(
     const float clearColor[4] = { 0.10f, 0.11f, 0.13f, 1.00f };
     bool done = false;
 
-    // Головний цикл обробки повідомлень Windows і рендерингу ImGui
+    // Головний цикл програми
     while (!done) {
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0U, 0U, PM_REMOVE)) {
@@ -296,7 +272,6 @@ int WINAPI wWinMain(
             break;
         }
 
-        // Якщо вікно згорнуте, не навантажуємо відеокарту, але цикл повідомлень (і WinEvent-хуки) працює далі
         if (IsIconic(hwnd)) {
             Sleep(25);
             continue;
@@ -308,7 +283,6 @@ int WINAPI wWinMain(
         }
         g_swapChainOccluded = false;
 
-        // Перебудова буфера рендерингу після зміни розміру вікна
         if (g_resizeWidth != 0 && g_resizeHeight != 0) {
             CleanupRenderTarget();
             g_pSwapChain->ResizeBuffers(0, g_resizeWidth, g_resizeHeight, DXGI_FORMAT_UNKNOWN, 0);
@@ -328,11 +302,11 @@ int WINAPI wWinMain(
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColor);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-        HRESULT hr = g_pSwapChain->Present(1, 0); // VSync увімкнено
+        HRESULT hr = g_pSwapChain->Present(1, 0);
         g_swapChainOccluded = (hr == DXGI_STATUS_OCCLUDED);
     }
 
-    // Гарантоване прибирання: знімаємо рамку, знімаємо хуки та повертаємо всі заголовки вікон
+    // Прибирання та повернення всіх заголовків при виході
     gui.ClearActiveHighlight();
     hookManager.Stop(true);
 

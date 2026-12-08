@@ -6,20 +6,6 @@ TitleHookManager* TitleHookManager::s_instance = nullptr;
 
 namespace {
 
-    // Простий RAII-запобіжник, щоб m_internalUpdate гарантовано скидався при виході з функції
-    struct ScopedFlagGuard {
-        bool& flag;
-        bool prevValue;
-
-        explicit ScopedFlagGuard(bool& target) : flag(target), prevValue(target) {
-            flag = true;
-        }
-        ~ScopedFlagGuard() {
-            flag = prevValue;
-        }
-    };
-
-    // Повертає пару дужок відповідно до обраного стилю в конструкторі
     void GetBrackets(int styleIndex, wchar_t& openBr, wchar_t& closeBr) {
         switch (styleIndex) {
         case 1:
@@ -37,7 +23,7 @@ namespace {
         }
     }
 
-    // Прибрати пробіли з початку і кінця wide-рядка
+    // Прибрати зайві пробіли з країв рядка
     std::wstring TrimSpaces(const std::wstring& s) {
         size_t start = 0;
         while (start < s.size() && (s[start] == L' ' || s[start] == L'\t')) {
@@ -50,7 +36,6 @@ namespace {
         return s.substr(start, end - start);
     }
 
-    // Контекст для збору всіх відкритих вікон верхнього рівня при запуску хука
     struct AllWindowsCollector {
         std::vector<HWND> hwnds;
     };
@@ -79,7 +64,6 @@ TitleHookManager::TitleHookManager(const ProcessInspector& inspector)
 }
 
 TitleHookManager::~TitleHookManager() {
-    // Гарантовано знімаємо хуки і повертаємо всім вікнам оригінальні заголовки при виході
     Stop(true);
     if (s_instance == this) {
         s_instance = nullptr;
@@ -94,7 +78,7 @@ bool TitleHookManager::Start(const TitleFormatSettings& settings) {
         return true;
     }
 
-    // Ставимо три точкові out-of-context хуки тільки на потрібні нам події
+    // Встановлюємо хуки на створення, закриття і зміну заголовка вікон
     m_hookCreate = SetWinEventHook(
         EVENT_OBJECT_CREATE,
         EVENT_OBJECT_CREATE,
@@ -132,7 +116,7 @@ bool TitleHookManager::Start(const TitleFormatSettings& settings) {
 
     m_active = true;
     m_dataChanged = true;
-    PushLogEntry("START", m_ownHwnd, L"Моніторинг і підміна заголовків запущені");
+    PushLogEntry("START", m_ownHwnd, L"Моніторинг запущено");
 
     ApplyToAllOpenWindows();
     return true;
@@ -160,7 +144,7 @@ void TitleHookManager::Stop(bool restoreTitles) {
     }
 
     if (wasActive) {
-        PushLogEntry("STOP", m_ownHwnd, L"Хуки знято, заголовки відновлено");
+        PushLogEntry("STOP", m_ownHwnd, L"Моніторинг зупинено, заголовки повернуто");
         m_dataChanged = true;
     }
 }
@@ -176,14 +160,12 @@ void TitleHookManager::UpdateSettings(const TitleFormatSettings& newSettings) {
         return;
     }
 
-    // Якщо користувач вимкнув усі поля в конструкторі — просто повертаємо чисті заголовки
     if (!m_settings.HasAnyFieldEnabled()) {
         RestoreAllTitles();
         return;
     }
 
-    // Перевіряємо вже змінені вікна: якщо якесь більше не підпадає під фільтр (наприклад skipOwnWindow),
-    // повертаємо йому початковий заголовок
+    // Повертаємо заголовки вікнам, які більше не підходять під фільтр
     std::vector<HWND> toRestore;
     for (const auto& kv : m_originalTitles) {
         if (!IsWindow(kv.first) || !IsEligibleTopLevelWindow(kv.first)) {
@@ -194,13 +176,14 @@ void TitleHookManager::UpdateSettings(const TitleFormatSettings& newSettings) {
         RestoreSingleWindow(hwnd);
     }
 
-    // Перемальовуємо заголовки всіх актуальних вікон за новим шаблоном
     ApplyToAllOpenWindows();
     m_dataChanged = true;
 }
 
 size_t TitleHookManager::RestoreAllTitles() {
-    ScopedFlagGuard guard(m_internalUpdate);
+    bool prevInternal = m_internalUpdate;
+    m_internalUpdate = true;
+
     size_t restoredCount = 0;
 
     for (const auto& entry : m_originalTitles) {
@@ -218,6 +201,8 @@ size_t TitleHookManager::RestoreAllTitles() {
             }
         }
     }
+
+    m_internalUpdate = prevInternal;
 
     m_originalTitles.clear();
     m_lastAppliedTitles.clear();
@@ -249,8 +234,10 @@ bool TitleHookManager::RestoreSingleWindow(HWND hwnd) {
     bool ok = false;
 
     if (IsWindow(hwnd) && !IsHungAppWindow(hwnd)) {
-        ScopedFlagGuard guard(m_internalUpdate);
+        bool prevInternal = m_internalUpdate;
+        m_internalUpdate = true;
         ok = (SetWindowTextW(hwnd, originalTitle.c_str()) != FALSE);
+        m_internalUpdate = prevInternal;
     }
 
     m_originalTitles.erase(it);
@@ -269,14 +256,18 @@ bool TitleHookManager::ConsumeDataChangedFlag() {
 }
 
 void CALLBACK TitleHookManager::WinEventProc(
-    HWINEVENTHOOK /*hWinEventHook*/,
+    HWINEVENTHOOK hWinEventHook,
     DWORD event,
     HWND hwnd,
     LONG idObject,
     LONG idChild,
-    DWORD /*idEventThread*/,
-    DWORD /*dwmsEventTime*/
+    DWORD idEventThread,
+    DWORD dwmsEventTime
 ) {
+    (void)hWinEventHook;
+    (void)idEventThread;
+    (void)dwmsEventTime;
+
     if (s_instance != nullptr) {
         s_instance->HandleWinEvent(event, hwnd, idObject, idChild);
     }
@@ -287,7 +278,7 @@ void TitleHookManager::HandleWinEvent(DWORD event, HWND hwnd, LONG idObject, LON
         return;
     }
 
-    // Нас цікавлять тільки самі вікна, а не внутрішні кнопки, курсори чи елементи меню
+    // Обробляємо тільки самі вікна
     if (hwnd == nullptr || idObject != OBJID_WINDOW || idChild != CHILDID_SELF) {
         return;
     }
@@ -301,7 +292,7 @@ void TitleHookManager::HandleWinEvent(DWORD event, HWND hwnd, LONG idObject, LON
         if (wasTracked) {
             ++m_eventsHandled;
             m_dataChanged = true;
-            PushLogEntry("DESTROY", hwnd, L"Вікно закрито, запис видалено з кешу");
+            PushLogEntry("DESTROY", hwnd, L"Вікно закрито");
         }
         return;
     }
@@ -323,14 +314,13 @@ void TitleHookManager::HandleWinEvent(DWORD event, HWND hwnd, LONG idObject, LON
     if (event == EVENT_OBJECT_NAMECHANGE) {
         std::wstring currentTitle = ProcessInspector::ReadWindowTitle(hwnd);
 
-        // Перевірка №1: це асинхронна "луна" після нашого власного SetWindowTextW — ігноруємо
+        // Ігноруємо подію, якщо це наш власний SetWindowTextW
         auto appliedIt = m_lastAppliedTitles.find(hwnd);
         if (appliedIt != m_lastAppliedTitles.end() && appliedIt->second == currentTitle) {
             return;
         }
 
-        // Перевірка №2: якщо вікно занадто часто саме повертає оригінальний заголовок (< 180 мс),
-        // не зациклюємося у боротьбі з ним
+        // Захист від зациклення, якщо програма сама миттєво повертає заголовок
         auto tickIt = m_lastWriteTick.find(hwnd);
         auto origIt = m_originalTitles.find(hwnd);
         if (tickIt != m_lastWriteTick.end() && origIt != m_originalTitles.end()) {
@@ -340,8 +330,6 @@ void TitleHookManager::HandleWinEvent(DWORD event, HWND hwnd, LONG idObject, LON
             }
         }
 
-        // Програма сама змінила свій заголовок (наприклад, перемкнулася вкладка в браузері).
-        // Очищаємо можливий залишок нашої старої приписки та оновлюємо оригінал у кеші.
         std::wstring cleanTitle = StripExistingTag(hwnd, currentTitle);
         if (m_settings.skipEmptyTitles && cleanTitle.empty()) {
             return;
@@ -362,7 +350,6 @@ bool TitleHookManager::IsEligibleTopLevelWindow(HWND hwnd) const {
         return false;
     }
 
-    // Відсіюємо дочірні елементи керування (кнопки, поля вводу тощо)
     LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     if ((style & WS_CHILD) != 0) {
         return false;
@@ -379,7 +366,7 @@ bool TitleHookManager::IsEligibleTopLevelWindow(HWND hwnd) const {
         return false;
     }
 
-    // Не чіпаємо системний робочий стіл і панель завдань
+    // Не чіпаємо робочий стіл і панель завдань
     std::wstring cls = ProcessInspector::ReadWindowClassName(hwnd);
     if (cls == L"Progman" || cls == L"WorkerW" || cls == L"Shell_TrayWnd" || cls == L"Shell_SecondaryTrayWnd") {
         return false;
@@ -423,7 +410,6 @@ bool TitleHookManager::ApplyInternal(HWND hwnd, bool allowCachedOriginal) {
     std::wstring decorated = CombineTitleWithTag(originalTitle, tag, m_settings);
     std::wstring actualNow = ProcessInspector::ReadWindowTitle(hwnd);
     if (actualNow == decorated) {
-        // Уже має потрібний вигляд — зайвий раз WinAPI не смикаємо
         m_originalTitles[hwnd] = originalTitle;
         m_lastAppliedTitles[hwnd] = decorated;
         m_lastAppliedTags[hwnd] = tag;
@@ -438,14 +424,12 @@ bool TitleHookManager::ApplyInternal(HWND hwnd, bool allowCachedOriginal) {
     m_lastAppliedTags[hwnd] = tag;
     m_lastWriteTick[hwnd] = GetTickCount64();
 
-    BOOL applied = FALSE;
-    {
-        ScopedFlagGuard guard(m_internalUpdate);
-        applied = SetWindowTextW(hwnd, decorated.c_str());
-    }
+    bool prevInternal = m_internalUpdate;
+    m_internalUpdate = true;
+    BOOL applied = SetWindowTextW(hwnd, decorated.c_str());
+    m_internalUpdate = prevInternal;
 
     if (!applied) {
-        // Якщо доступу не вистачило (наприклад, вікно від адміністратора), не засмічуємо кеш
         if (!hadOriginalBefore) {
             m_originalTitles.erase(hwnd);
             m_lastAppliedTitles.erase(hwnd);
@@ -608,7 +592,7 @@ void TitleHookManager::PushLogEntry(const char* eventTag, HWND hwnd, const std::
         line += " (" + StrUtil::FormatHwndUtf8(hwnd, true) + ")";
     }
     if (!details.empty()) {
-        line += " — " + StrUtil::WideToUtf8(details);
+        line += " - " + StrUtil::WideToUtf8(details);
     }
 
     m_eventLog.push_front(std::move(line));

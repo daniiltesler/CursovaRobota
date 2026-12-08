@@ -65,7 +65,9 @@ private:
     // Параметри пошуку та автооновлення таблиці
     char m_searchBuffer[256] = {};
     bool m_includeHiddenWindows = false;
+    bool m_hideEmptyTitles = true;
     bool m_autoRefresh = true;
+    bool m_needRefresh = false;
     float m_refreshIntervalSec = 1.5f;
     ULONGLONG m_lastRefreshTick = 0;
 

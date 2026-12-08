@@ -11,7 +11,6 @@
 
 namespace {
 
-    // Ідентифікатори колонок головної таблиці для сортування
     enum TableColumnId {
         Col_Hwnd = 0,
         Col_Title = 1,
@@ -23,7 +22,6 @@ namespace {
         Col_Status = 7
     };
 
-    // Простий порівнювач рядків без урахування регістру (для ASCII та базового тексту)
     std::string ToLowerAscii(const std::string& input) {
         std::string out = input;
         for (char& ch : out) {
@@ -34,7 +32,7 @@ namespace {
         return out;
     }
 
-    // Прибрати переноси рядків, щоб таблиця і дерево виглядали акуратно
+    // Прибрати переноси рядків для таблиці
     std::string SanitizeSingleLine(const std::string& text, size_t maxLen = 120) {
         std::string res;
         res.reserve(text.size());
@@ -53,7 +51,7 @@ namespace {
         return res;
     }
 
-    // Діалог вибору файлу для збереження CSV через стандартний WinAPI
+    // Діалог збереження CSV
     bool ShowSaveCsvDialog(HWND owner, std::wstring& outFilePath) {
         wchar_t fileBuf[MAX_PATH] = L"windows_inspector_export.csv";
 
@@ -84,7 +82,7 @@ GuiRenderer::GuiRenderer(
     m_inspector(inspector),
     m_hookManager(hookManager) {
     RefreshWindowList();
-    SetStatusMessage("Готово до роботи. Натисніть «Старт», щоб додати системні дані у заголовки вікон.");
+    SetStatusMessage("Готово");
 }
 
 GuiRenderer::~GuiRenderer() {
@@ -128,16 +126,15 @@ void GuiRenderer::ApplyTheme() const {
 void GuiRenderer::RenderFrame() {
     UpdateHighlight();
 
-    // Періодичне оновлення списку вікон або миттєве після подій від хука
     ULONGLONG now = GetTickCount64();
     bool hookSignaledChange = m_hookManager.ConsumeDataChangedFlag();
     ULONGLONG intervalMs = static_cast<ULONGLONG>(m_refreshIntervalSec * 1000.0f);
 
-    if (hookSignaledChange || (m_autoRefresh && (now - m_lastRefreshTick >= intervalMs))) {
+    if (m_needRefresh || hookSignaledChange || (m_autoRefresh && (now - m_lastRefreshTick >= intervalMs))) {
+        m_needRefresh = false;
         RefreshWindowList();
     }
 
-    // Розгортаємо головне вікно ImGui на весь клієнтський простір Win32-вікна
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -160,9 +157,8 @@ void GuiRenderer::RenderFrame() {
 
     RenderFilterBar();
 
-    // Розраховуємо висоту таблиці та нижньої панелі деталей динамічно під розмір вікна
     float remainingHeight = ImGui::GetContentRegionAvail().y;
-    float statusBarHeight = 28.0f;
+    float statusBarHeight = 38.0f;
     float bottomPanelMinHeight = 215.0f;
     float usableHeight = remainingHeight - statusBarHeight - 8.0f;
 
@@ -191,13 +187,15 @@ void GuiRenderer::RefreshWindowList() {
     );
     m_lastRefreshTick = GetTickCount64();
 
-    // Будуємо індекси вікон, що відповідають поточному пошуковому запиту
     m_filteredIndices.clear();
     m_filteredIndices.reserve(m_windows.size());
 
     std::string query(m_searchBuffer);
     for (size_t i = 0; i < m_windows.size(); ++i) {
         const WindowInfo& w = m_windows[i];
+        if (m_hideEmptyTitles && w.originalTitleUtf8.empty()) {
+            continue;
+        }
         if (!query.empty()) {
             std::string hwndHex = StrUtil::FormatHwndUtf8(w.hwnd, true);
             std::string pidStr = std::to_string(w.pid);
@@ -221,7 +219,6 @@ void GuiRenderer::RefreshWindowList() {
 
     ApplySorting();
 
-    // Якщо обране вікно було закрите, скидаємо виділення
     if (m_selectedHwnd != nullptr && !IsWindow(m_selectedHwnd)) {
         m_selectedHwnd = nullptr;
         m_childTreeOwnerHwnd = nullptr;
@@ -305,21 +302,20 @@ void GuiRenderer::ApplySorting() {
 void GuiRenderer::RenderTopControlBar() {
     bool isRunning = m_hookManager.IsActive();
 
-    // Кнопка Старт / Стоп із кольоровою індикацією
     if (!isRunning) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.50f, 0.24f, 1.00f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.62f, 0.30f, 1.00f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.13f, 0.40f, 0.19f, 1.00f));
-        if (ImGui::Button("Старт перехоплення")) {
+        if (ImGui::Button("Старт")) {
             if (!m_settings.HasAnyFieldEnabled()) {
-                SetStatusMessage("Увімкніть хоча б одне поле у конструкторі формату перед запуском.", true);
+                SetStatusMessage("Увімкніть хоча б одне поле у налаштуваннях формату.", true);
             }
             else if (m_hookManager.Start(m_settings)) {
                 RefreshWindowList();
-                SetStatusMessage("Перехоплення подій запущено. Оновлено заголовків: " + std::to_string(m_hookManager.GetModifiedCount()));
+                SetStatusMessage("Запущено. Змінено заголовків: " + std::to_string(m_hookManager.GetModifiedCount()));
             }
             else {
-                SetStatusMessage("Не вдалося встановити системний хук SetWinEventHook.", true);
+                SetStatusMessage("Не вдалося встановити SetWinEventHook.", true);
             }
         }
         ImGui::PopStyleColor(3);
@@ -328,10 +324,10 @@ void GuiRenderer::RenderTopControlBar() {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.66f, 0.18f, 0.18f, 1.00f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.24f, 0.24f, 1.00f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.54f, 0.14f, 0.14f, 1.00f));
-        if (ImGui::Button("Стоп і відновити")) {
+        if (ImGui::Button("Стоп")) {
             m_hookManager.Stop(true);
             RefreshWindowList();
-            SetStatusMessage("Моніторинг зупинено, усі вихідні заголовки повернуто.");
+            SetStatusMessage("Зупинено, заголовки відновлено.");
         }
         ImGui::PopStyleColor(3);
     }
@@ -340,7 +336,7 @@ void GuiRenderer::RenderTopControlBar() {
     if (ImGui::Button("Скинути заголовки")) {
         size_t restored = m_hookManager.RestoreAllTitles();
         RefreshWindowList();
-        SetStatusMessage("Примусово відновлено заголовків: " + std::to_string(restored));
+        SetStatusMessage("Відновлено заголовків: " + std::to_string(restored));
     }
 
     ImGui::SameLine();
@@ -349,7 +345,7 @@ void GuiRenderer::RenderTopControlBar() {
         if (m_selectedHwnd != nullptr) {
             RefreshChildTree(m_selectedHwnd);
         }
-        SetStatusMessage("Список вікон оновлено вручну.");
+        SetStatusMessage("Список оновлено.");
     }
 
     ImGui::SameLine();
@@ -360,7 +356,7 @@ void GuiRenderer::RenderTopControlBar() {
     ImGui::SameLine();
     ImGui::Checkbox("Автооновлення", &m_autoRefresh);
 
-    // Блок відображення та перемикання SeDebugPrivilege у правій частині панелі
+    // Статус SeDebugPrivilege
     ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
@@ -382,14 +378,14 @@ void GuiRenderer::RenderTopControlBar() {
         if (ImGui::SmallButton("Вимкнути SeDebug")) {
             m_privilegeManager.DisableDebugPrivilege();
             RefreshWindowList();
-            SetStatusMessage("Привілей SeDebugPrivilege вимкнено.");
+            SetStatusMessage("SeDebugPrivilege вимкнено.");
         }
     }
     else {
         if (ImGui::SmallButton("Увімкнути SeDebug")) {
             if (m_privilegeManager.EnableDebugPrivilege()) {
                 RefreshWindowList();
-                SetStatusMessage("Привілей SeDebugPrivilege успішно активовано.");
+                SetStatusMessage("SeDebugPrivilege увімкнено.");
             }
             else {
                 SetStatusMessage(m_privilegeManager.GetErrorDetails(), true);
@@ -399,14 +395,9 @@ void GuiRenderer::RenderTopControlBar() {
 }
 
 void GuiRenderer::RenderFormatBuilder() {
-    if (!ImGui::CollapsingHeader("Конструктор формату приписки до заголовків", ImGuiTreeNodeFlags_DefaultOpen)) {
-        return;
-    }
-
     TitleFormatSettings edited = m_settings;
 
-    // Перший рядок: основні чекбокси полів
-    ImGui::TextDisabled("Поля:");
+    ImGui::TextDisabled("Формат заголовка:");
     ImGui::SameLine();
     ImGui::Checkbox("HWND", &edited.showHwnd);
     ImGui::SameLine();
@@ -419,31 +410,14 @@ void GuiRenderer::RenderFormatBuilder() {
     ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
-    ImGui::Checkbox("HWND у HEX", &edited.hwndInHex);
-    ImGui::SameLine();
-    ImGui::Checkbox("Приписка на початку", &edited.putAtBeginning);
-
-    // Другий рядок: дужки, роздільник та фільтри застосування
-    ImGui::TextDisabled("Дужки:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(90.0f);
-    const char* bracketOptions[] = { "[ ... ]", "( ... )", "{ ... }" };
-    ImGui::Combo("##BracketStyle", &edited.bracketStyle, bracketOptions, 3);
-
-    ImGui::SameLine();
-    ImGui::TextDisabled("Роздільник:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(70.0f);
-    ImGui::InputText("##SeparatorInput", edited.separator, sizeof(edited.separator));
-
+    ImGui::Checkbox("HEX", &edited.hwndInHex);
     ImGui::SameLine();
     ImGui::Checkbox("Лише видимі", &edited.onlyVisible);
     ImGui::SameLine();
-    ImGui::Checkbox("Без порожніх заголовків", &edited.skipEmptyTitles);
+    ImGui::Checkbox("Без порожніх", &edited.skipEmptyTitles);
     ImGui::SameLine();
     ImGui::Checkbox("Не чіпати своє вікно", &edited.skipOwnWindow);
 
-    // Якщо користувач змінив будь-яку галочку — миттєво оновлюємо заголовки наживо
     if (edited != m_settings) {
         m_settings = edited;
         if (m_hookManager.IsActive()) {
@@ -451,19 +425,13 @@ void GuiRenderer::RenderFormatBuilder() {
             RefreshWindowList();
         }
     }
-
-    // Попередній перегляд результату
-    std::string preview = TitleHookManager::BuildPreviewUtf8(m_settings);
-    ImGui::TextDisabled("Приклад вигляду:");
-    ImGui::SameLine();
-    ImGui::TextColored(ImVec4(0.48f, 0.80f, 1.00f, 1.00f), "%s", preview.c_str());
 }
 
 void GuiRenderer::RenderFilterBar() {
-    ImGui::SetNextItemWidth(330.0f);
+    ImGui::SetNextItemWidth(300.0f);
     if (ImGui::InputTextWithHint(
         "##SearchBox",
-        "Пошук: заголовок, .exe, HWND, PID, TID, клас...",
+        "Пошук: заголовок, .exe, HWND, PID, TID...",
         m_searchBuffer,
         sizeof(m_searchBuffer))) {
         RefreshWindowList();
@@ -474,12 +442,14 @@ void GuiRenderer::RenderFilterBar() {
         m_searchBuffer[0] = '\0';
         RefreshWindowList();
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Очистити пошук");
+
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Показувати приховані", &m_includeHiddenWindows)) {
+        RefreshWindowList();
     }
 
     ImGui::SameLine();
-    if (ImGui::Checkbox("Показувати приховані вікна", &m_includeHiddenWindows)) {
+    if (ImGui::Checkbox("Сховати без заголовка", &m_hideEmptyTitles)) {
         RefreshWindowList();
     }
 
@@ -487,7 +457,7 @@ void GuiRenderer::RenderFilterBar() {
     ImGui::TextDisabled("|");
     ImGui::SameLine();
     ImGui::Text(
-        "Вікон: %zu / %zu  |  Змінено заголовків: %zu  |  Подій WinEvent: %llu",
+        "Вікон: %zu / %zu  |  Змінено: %zu  |  Подій: %llu",
         m_filteredIndices.size(),
         m_windows.size(),
         m_hookManager.GetModifiedCount(),
@@ -520,7 +490,6 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
     ImGui::TableSetupColumn("Стан", ImGuiTableColumnFlags_WidthFixed, 115.0f, Col_Status);
     ImGui::TableHeadersRow();
 
-    // Обробка кліків по заголовках колонок для сортування
     if (ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs()) {
         if (sortSpecs->SpecsDirty && sortSpecs->SpecsCount > 0) {
             const ImGuiTableColumnSortSpecs& spec = sortSpecs->Specs[0];
@@ -531,7 +500,6 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
         }
     }
 
-    // Використовуємо ListClipper, щоб навіть сотні прихованих вікон малювалися без просідань FPS
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(m_filteredIndices.size()));
 
@@ -543,7 +511,6 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
 
             bool isSelected = (info.hwnd == m_selectedHwnd);
 
-            // Колонка 0: HWND + виділення всього рядка
             ImGui::TableSetColumnIndex(0);
             std::string hwndStr = StrUtil::FormatHwndUtf8(info.hwnd, true);
             if (ImGui::Selectable(hwndStr.c_str(), isSelected, ImGuiSelectableFlags_SpanAllColumns)) {
@@ -553,18 +520,15 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
                 }
             }
 
-            // ПКМ по будь-якому місцю рядка відкриває контекстне меню дій
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                 m_selectedHwnd = info.hwnd;
             }
             RenderRowContextMenu(info);
 
-            // Подвійний клік одразу підсвічує вікно червоною рамкою
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 StartHighlight(info.hwnd, 2000);
             }
 
-            // Колонка 1: Оригінальний заголовок
             ImGui::TableSetColumnIndex(1);
             if (info.originalTitleUtf8.empty()) {
                 ImGui::TextDisabled("<без заголовка>");
@@ -573,7 +537,6 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
                 ImGui::TextUnformatted(SanitizeSingleLine(info.originalTitleUtf8, 95).c_str());
             }
 
-            // Колонка 2: Процес
             ImGui::TableSetColumnIndex(2);
             if (info.accessDenied) {
                 ImGui::TextColored(ImVec4(0.92f, 0.52f, 0.40f, 1.00f), "%s", info.exeNameUtf8.c_str());
@@ -582,23 +545,18 @@ void GuiRenderer::RenderWindowTable(float tableHeight) {
                 ImGui::TextUnformatted(info.exeNameUtf8.c_str());
             }
 
-            // Колонка 3: PID
             ImGui::TableSetColumnIndex(3);
             ImGui::Text("%lu", info.pid);
 
-            // Колонка 4: TID
             ImGui::TableSetColumnIndex(4);
             ImGui::Text("%lu", info.tid);
 
-            // Колонка 5: Архітектура
             ImGui::TableSetColumnIndex(5);
             ImGui::TextUnformatted(ArchToString(info.arch));
 
-            // Колонка 6: Клас вікна
             ImGui::TableSetColumnIndex(6);
             ImGui::TextUnformatted(SanitizeSingleLine(info.classNameUtf8, 50).c_str());
 
-            // Колонка 7: Стан (мітки)
             ImGui::TableSetColumnIndex(7);
             std::string badge;
             if (info.isTitleModified) {
@@ -643,11 +601,11 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
     ImGui::TextDisabled("%s (%s)", info.exeNameUtf8.c_str(), hwndHex.c_str());
     ImGui::Separator();
 
-    if (ImGui::MenuItem("Підсвітити вікно червоною рамкою (2 с)")) {
+    if (ImGui::MenuItem("Підсвітити рамкою")) {
         StartHighlight(info.hwnd, 2000);
     }
 
-    if (ImGui::MenuItem("Показати дерево дочірніх вікон")) {
+    if (ImGui::MenuItem("Показати дочірні вікна")) {
         m_selectedHwnd = info.hwnd;
         RefreshChildTree(info.hwnd);
     }
@@ -655,21 +613,21 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
     ImGui::Separator();
 
     if (info.isTitleModified) {
-        if (ImGui::MenuItem("Повернути оригінальний заголовок")) {
+        if (ImGui::MenuItem("Повернути заголовок")) {
             if (m_hookManager.RestoreSingleWindow(info.hwnd)) {
-                RefreshWindowList();
-                SetStatusMessage("Відновлено заголовок вікна " + hwndHex);
+                m_needRefresh = true;
+                SetStatusMessage("Відновлено заголовок " + hwndHex);
             }
         }
     }
     else {
-        if (ImGui::MenuItem("Додати приписку до цього вікна")) {
+        if (ImGui::MenuItem("Додати приписку")) {
             if (m_hookManager.ApplyToSingleWindow(info.hwnd)) {
-                RefreshWindowList();
-                SetStatusMessage("Приписку додано до вікна " + hwndHex);
+                m_needRefresh = true;
+                SetStatusMessage("Приписку додано до " + hwndHex);
             }
             else {
-                SetStatusMessage("Не вдалося змінити заголовок вікна " + hwndHex + " (можливо, потрібен запуск від адміністратора).", true);
+                SetStatusMessage("Не вдалося змінити заголовок " + hwndHex, true);
             }
         }
     }
@@ -678,38 +636,38 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
 
     if (ImGui::MenuItem("Поверх усіх вікон (TopMost)", nullptr, info.isTopMost)) {
         if (ProcessInspector::SetWindowTopMost(info.hwnd, !info.isTopMost)) {
-            RefreshWindowList();
-            SetStatusMessage(std::string("Режим TopMost ") + (!info.isTopMost ? "увімкнено" : "вимкнено") + " для " + hwndHex);
+            m_needRefresh = true;
+            SetStatusMessage(std::string("TopMost ") + (!info.isTopMost ? "увімкнено" : "вимкнено") + " для " + hwndHex);
         }
         else {
-            SetStatusMessage("Не вдалося змінити TopMost (недостатньо прав).", true);
+            SetStatusMessage("Не вдалося змінити TopMost.", true);
         }
     }
 
-    if (ImGui::MenuItem("Вивести на передній план")) {
+    if (ImGui::MenuItem("На передній план")) {
         ProcessInspector::FocusWindow(info.hwnd);
     }
 
     if (ImGui::MenuItem("Згорнути")) {
         ProcessInspector::MinimizeWindow(info.hwnd);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
 
-    if (ImGui::MenuItem("Розгорнути на весь екран")) {
+    if (ImGui::MenuItem("Розгорнути")) {
         ProcessInspector::MaximizeWindow(info.hwnd);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
 
-    if (ImGui::MenuItem("Відновити звичайний розмір")) {
+    if (ImGui::MenuItem("Відновити розмір")) {
         ProcessInspector::RestoreWindow(info.hwnd);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
 
     ImGui::Separator();
 
     if (ImGui::MenuItem("Копіювати HWND")) {
         ImGui::SetClipboardText(hwndHex.c_str());
-        SetStatusMessage("Скопійовано у буфер обміну: " + hwndHex);
+        SetStatusMessage("Скопійовано: " + hwndHex);
     }
 
     if (ImGui::MenuItem("Копіювати PID")) {
@@ -720,18 +678,18 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
 
     if (!info.fullPathUtf8.empty() && ImGui::MenuItem("Копіювати шлях до .exe")) {
         ImGui::SetClipboardText(info.fullPathUtf8.c_str());
-        SetStatusMessage("Шлях до виконуваного файлу скопійовано.");
+        SetStatusMessage("Шлях скопійовано.");
     }
 
     ImGui::Separator();
 
     if (ImGui::MenuItem("Закрити вікно (WM_CLOSE)")) {
         ProcessInspector::CloseWindowGracefully(info.hwnd);
-        SetStatusMessage("Надіслано WM_CLOSE вікну " + hwndHex);
+        SetStatusMessage("Надіслано WM_CLOSE для " + hwndHex);
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.38f, 0.35f, 1.00f));
-    if (ImGui::MenuItem("Завершити процес (TerminateProcess)...")) {
+    if (ImGui::MenuItem("Завершити процес...")) {
         m_pendingTerminatePid = info.pid;
         m_pendingTerminateName = info.exeNameUtf8;
         m_openTerminateModal = true;
@@ -742,7 +700,7 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
 }
 
 void GuiRenderer::RenderBottomInspector() {
-    float availY = ImGui::GetContentRegionAvail().y - 26.0f;
+    float availY = ImGui::GetContentRegionAvail().y - 36.0f;
     if (availY < 140.0f) {
         availY = 140.0f;
     }
@@ -752,17 +710,17 @@ void GuiRenderer::RenderBottomInspector() {
     ImGui::BeginChild("BottomInspectorPane", ImVec2(0.0f, availY), true);
 
     if (ImGui::BeginTabBar("InspectorTabs")) {
-        if (ImGui::BeginTabItem("Деталі обраного вікна")) {
+        if (ImGui::BeginTabItem("Деталі вікна")) {
             RenderDetailsTab(selected);
             ImGui::EndTabItem();
         }
 
-        if (ImGui::BeginTabItem("Дерево дочірніх вікон (Spy++)")) {
+        if (ImGui::BeginTabItem("Дочірні вікна")) {
             RenderChildTreeTab(selected);
             ImGui::EndTabItem();
         }
 
-        if (ImGui::BeginTabItem("Журнал подій (WinEvent)")) {
+        if (ImGui::BeginTabItem("Журнал подій")) {
             RenderEventLogTab();
             ImGui::EndTabItem();
         }
@@ -776,19 +734,17 @@ void GuiRenderer::RenderBottomInspector() {
 void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
     if (selected == nullptr) {
         ImGui::Spacing();
-        ImGui::TextDisabled("Оберіть будь-який рядок у таблиці зверху, щоб побачити повні технічні характеристики вікна.");
-        ImGui::TextDisabled("Порада: подвійний клік по рядку підсвічує вікно червоною рамкою, а ПКМ відкриває меню керування.");
+        ImGui::TextDisabled("Оберіть вікно у таблиці.");
         return;
     }
 
-    // Панель швидких дій для обраного вікна
     if (ImGui::SmallButton("Підсвітити рамкою")) {
         StartHighlight(selected->hwnd, 2000);
     }
     ImGui::SameLine();
     if (ImGui::SmallButton(selected->isTopMost ? "Зняти TopMost" : "Поверх усіх (TopMost)")) {
         ProcessInspector::SetWindowTopMost(selected->hwnd, !selected->isTopMost);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Фокус")) {
@@ -797,12 +753,12 @@ void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
     ImGui::SameLine();
     if (ImGui::SmallButton("Згорнути")) {
         ProcessInspector::MinimizeWindow(selected->hwnd);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Розгорнути")) {
         ProcessInspector::MaximizeWindow(selected->hwnd);
-        RefreshWindowList();
+        m_needRefresh = true;
     }
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.16f, 1.00f));
@@ -815,7 +771,6 @@ void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
 
     ImGui::Separator();
 
-    // Дві колонки характеристик вікна
     if (ImGui::BeginTable("WindowDetailsGrid", 2, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
@@ -825,12 +780,12 @@ void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(selected->hwnd)));
         ImGui::Text("PID / TID: %lu / %lu", selected->pid, selected->tid);
         ImGui::Text("Процес: %s (%s)", selected->exeNameUtf8.c_str(), ArchToString(selected->arch));
-        ImGui::Text("Пріоритет процесу: %s", PriorityToString(selected->priorityClass));
+        ImGui::Text("Пріоритет: %s", PriorityToString(selected->priorityClass));
         ImGui::Text("Клас вікна: %s", selected->classNameUtf8.c_str());
 
         int width = selected->rect.right - selected->rect.left;
         int height = selected->rect.bottom - selected->rect.top;
-        ImGui::Text("Координати RECT: (%ld, %ld) — %d x %d px",
+        ImGui::Text("Координати RECT: (%ld, %ld) - %d x %d px",
             selected->rect.left, selected->rect.top, width, height);
 
         ImGui::TableSetColumnIndex(1);
@@ -847,7 +802,6 @@ void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
 
     ImGui::Separator();
 
-    // Розшифровка бітових масок GWL_STYLE і GWL_EXSTYLE
     std::string styleDecoded = ProcessInspector::DecodeWindowStyles(selected->style);
     std::string exStyleDecoded = ProcessInspector::DecodeWindowExStyles(selected->exStyle);
 
@@ -864,7 +818,7 @@ void GuiRenderer::RenderDetailsTab(const WindowInfo* selected) {
 
 void GuiRenderer::RenderChildTreeTab(const WindowInfo* selected) {
     if (selected == nullptr) {
-        ImGui::TextDisabled("Оберіть вікно у верхній таблиці для побудови дерева його дочірніх елементів.");
+        ImGui::TextDisabled("Оберіть вікно у таблиці.");
         return;
     }
 
@@ -872,7 +826,7 @@ void GuiRenderer::RenderChildTreeTab(const WindowInfo* selected) {
         RefreshChildTree(selected->hwnd);
     }
 
-    ImGui::Text("Кореневе вікно: %s — %s",
+    ImGui::Text("Вікно: %s - %s",
         StrUtil::FormatHwndUtf8(selected->hwnd, true).c_str(),
         selected->exeNameUtf8.c_str());
     ImGui::SameLine();
@@ -883,11 +837,10 @@ void GuiRenderer::RenderChildTreeTab(const WindowInfo* selected) {
     ImGui::Separator();
 
     if (m_childTree.empty()) {
-        ImGui::TextDisabled("Дочірніх Win32-вікон не знайдено (багато сучасних UWP/Chromium/DirectX програм малюють елементи всередині одного полотна).");
+        ImGui::TextDisabled("Дочірніх Win32-вікон не знайдено.");
         return;
     }
 
-    // Ділимо вкладку на дерево зліва та картку обраного дочірнього елемента справа
     float availWidth = ImGui::GetContentRegionAvail().x;
     ImGui::BeginChild("ChildTreeLeft", ImVec2(availWidth * 0.62f, 0.0f), true);
     for (const auto& node : m_childTree) {
@@ -899,7 +852,7 @@ void GuiRenderer::RenderChildTreeTab(const WindowInfo* selected) {
 
     ImGui::BeginChild("ChildTreeRight", ImVec2(0.0f, 0.0f), true);
     if (!m_hasSelectedChild) {
-        ImGui::TextDisabled("Клікніть по елементу у дереві зліва, щоб переглянути його властивості.");
+        ImGui::TextDisabled("Оберіть елемент у дереві зліва.");
     }
     else {
         ImGui::Text("HWND: %s", StrUtil::FormatHwndUtf8(m_selectedChildCopy.hwnd, true).c_str());
@@ -915,7 +868,7 @@ void GuiRenderer::RenderChildTreeTab(const WindowInfo* selected) {
             static_cast<unsigned long long>(static_cast<uint32_t>(m_selectedChildCopy.exStyle)));
 
         ImGui::Spacing();
-        if (ImGui::SmallButton("Підсвітити дочірній елемент")) {
+        if (ImGui::SmallButton("Підсвітити елемент")) {
             StartHighlight(m_selectedChildCopy.hwnd, 1800);
         }
     }
@@ -963,11 +916,11 @@ void GuiRenderer::RenderChildNodeRecursive(const ChildWindowInfo& node) {
 void GuiRenderer::RenderEventLogTab() {
     const auto& log = m_hookManager.GetEventLog();
 
-    ImGui::Text("Записів у буфері: %zu (усього оброблено подій: %llu)",
+    ImGui::Text("Записів: %zu (усього подій: %llu)",
         log.size(),
         static_cast<unsigned long long>(m_hookManager.GetEventsHandledCount()));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Очистити журнал")) {
+    if (ImGui::SmallButton("Очистити")) {
         m_hookManager.ClearEventLog();
     }
 
@@ -975,7 +928,7 @@ void GuiRenderer::RenderEventLogTab() {
 
     ImGui::BeginChild("EventLogScrollArea", ImVec2(0.0f, 0.0f), false);
     if (log.empty()) {
-        ImGui::TextDisabled("Журнал порожній. Запустіть перехоплення, щоб бачити події CREATE / RENAME / DESTROY у реальному часі.");
+        ImGui::TextDisabled("Журнал порожній.");
     }
     else {
         for (const std::string& entry : log) {
@@ -987,17 +940,15 @@ void GuiRenderer::RenderEventLogTab() {
 
 void GuiRenderer::RenderTerminateModal() {
     if (m_openTerminateModal) {
-        ImGui::OpenPopup("Підтвердження завершення процесу");
+        ImGui::OpenPopup("Завершення процесу");
         m_openTerminateModal = false;
     }
 
-    if (ImGui::BeginPopupModal("Підтвердження завершення процесу", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Ви дійсно хочете примусово завершити процес:");
+    if (ImGui::BeginPopupModal("Завершення процесу", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Завершити процес?");
         ImGui::Spacing();
         ImGui::TextColored(ImVec4(1.00f, 0.48f, 0.42f, 1.00f), "%s (PID: %lu)",
             m_pendingTerminateName.c_str(), m_pendingTerminatePid);
-        ImGui::Spacing();
-        ImGui::TextDisabled("Усі незбережені дані в цьому процесі буде втрачено.");
         ImGui::Separator();
 
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.70f, 0.18f, 0.18f, 1.00f));
@@ -1008,7 +959,7 @@ void GuiRenderer::RenderTerminateModal() {
                 RefreshWindowList();
             }
             else {
-                SetStatusMessage("Не вдалося завершити процес (код Win32: " + std::to_string(errCode) + ").", true);
+                SetStatusMessage("Не вдалося завершити процес (код: " + std::to_string(errCode) + ").", true);
             }
             ImGui::CloseCurrentPopup();
         }
@@ -1038,12 +989,12 @@ void GuiRenderer::StartHighlight(HWND hwnd, DWORD durationMs) {
     ClearActiveHighlight();
 
     if (hwnd == nullptr || !IsWindow(hwnd)) {
-        SetStatusMessage("Вікно вже не існує — неможливо підсвітити.", true);
+        SetStatusMessage("Вікно вже не існує.", true);
         return;
     }
 
     if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
-        SetStatusMessage("Вікно згорнуте або приховане — спочатку розгорніть його для підсвічування.", true);
+        SetStatusMessage("Вікно згорнуте або приховане.", true);
         return;
     }
 
@@ -1055,10 +1006,10 @@ void GuiRenderer::StartHighlight(HWND hwnd, DWORD durationMs) {
         ULONGLONG now = GetTickCount64();
         m_highlightEndTick = now + durationMs;
         m_lastHighlightDrawTick = now;
-        SetStatusMessage("Підсвічено вікно " + StrUtil::FormatHwndUtf8(hwnd, true) + " червоною рамкою.");
+        SetStatusMessage("Підсвічено вікно " + StrUtil::FormatHwndUtf8(hwnd, true));
     }
     else {
-        SetStatusMessage("Не вдалося намалювати рамку поверх обраного вікна.", true);
+        SetStatusMessage("Не вдалося намалювати рамку.", true);
     }
 }
 
@@ -1073,7 +1024,6 @@ void GuiRenderer::UpdateHighlight() {
         return;
     }
 
-    // Періодично підмальовуємо рамку, щоб DWM або саме вікно не затерли її раніше часу
     if (now - m_lastHighlightDrawTick >= 70) {
         RECT newRect{};
         if (ProcessInspector::DrawHighlightFrame(m_highlightHwnd, &newRect, 4)) {
@@ -1108,11 +1058,11 @@ bool GuiRenderer::ExportCurrentListToCsv() {
 
     std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
-        SetStatusMessage("Не вдалося створити CSV-файл для запису.", true);
+        SetStatusMessage("Не вдалося створити CSV-файл.", true);
         return false;
     }
 
-    // Пишемо UTF-8 BOM, щоб Microsoft Excel коректно відображав українські символи
+    // UTF-8 BOM для коректної кирилиці в Excel
     const unsigned char utf8Bom[3] = { 0xEF, 0xBB, 0xBF };
     out.write(reinterpret_cast<const char*>(utf8Bom), 3);
 

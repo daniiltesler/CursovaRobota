@@ -2,7 +2,6 @@
 #include <vector>
 
 namespace {
-    // Явно тримаємо wide-рядок, щоб не залежати від макросу UNICODE
     constexpr LPCWSTR kDebugPrivilegeName = L"SeDebugPrivilege";
 }
 
@@ -56,7 +55,6 @@ bool PrivilegeManager::SetPrivilege(LPCWSTR privilegeName, bool enable) {
     tp.Privileges[0].Luid = luid;
     tp.Privileges[0].Attributes = enable ? SE_PRIVILEGE_ENABLED : 0;
 
-    // Скидаємо попередню помилку перед викликом AdjustTokenPrivileges
     SetLastError(ERROR_SUCCESS);
     BOOL adjusted = AdjustTokenPrivileges(
         hToken,
@@ -75,11 +73,10 @@ bool PrivilegeManager::SetPrivilege(LPCWSTR privilegeName, bool enable) {
         return false;
     }
 
-    // Важливий нюанс WinAPI: AdjustTokenPrivileges повертає TRUE навіть якщо
-    // привілею немає в токені, але виставляє ERROR_NOT_ALL_ASSIGNED.
+    // Перевіряємо, чи привілей реально призначився
     if (err == ERROR_NOT_ALL_ASSIGNED) {
         m_lastErrorCode = err;
-        m_errorDetails = "Привілей недоступний у поточному токені (запустіть програму від імені адміністратора).";
+        m_errorDetails = "Привілей недоступний (потрібен запуск від імені адміністратора).";
         return false;
     }
 
@@ -154,7 +151,7 @@ void PrivilegeManager::UpdateStatusStrings() {
         m_statusText = "SeDebugPrivilege: ВИМКНЕНО (є права Адміністратора)";
     }
     else {
-        m_statusText = "SeDebugPrivilege: НЕДОСТУПНИЙ (звичайні права користувача)";
+        m_statusText = "SeDebugPrivilege: НЕДОСТУПНИЙ (звичайні права)";
     }
 }
 
@@ -177,7 +174,7 @@ std::string PrivilegeManager::FormatWin32Error(DWORD errorCode) {
     std::string result;
     if (chars > 0 && msgBuffer != nullptr) {
         std::wstring wideMsg(msgBuffer, chars);
-        // Прибираємо зайві переноси рядків у кінці системного повідомлення
+        // Прибираємо переноси рядків у кінці
         while (!wideMsg.empty() && (wideMsg.back() == L'\r' || wideMsg.back() == L'\n' || wideMsg.back() == L' ')) {
             wideMsg.pop_back();
         }
