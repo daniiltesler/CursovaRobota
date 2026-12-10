@@ -333,13 +333,6 @@ void GuiRenderer::RenderTopControlBar() {
     }
 
     ImGui::SameLine();
-    if (ImGui::Button("Скинути заголовки")) {
-        size_t restored = m_hookManager.RestoreAllTitles();
-        RefreshWindowList();
-        SetStatusMessage("Відновлено заголовків: " + std::to_string(restored));
-    }
-
-    ImGui::SameLine();
     if (ImGui::Button("Оновити")) {
         RefreshWindowList();
         if (m_selectedHwnd != nullptr) {
