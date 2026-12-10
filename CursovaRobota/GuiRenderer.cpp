@@ -1064,7 +1064,7 @@ bool GuiRenderer::ExportCurrentListToCsv() {
     const unsigned char utf8Bom[3] = { 0xEF, 0xBB, 0xBF };
     out.write(reinterpret_cast<const char*>(utf8Bom), 3);
 
-    out << "HWND,OriginalTitle,CurrentTitle,Process,PID,TID,Architecture,Priority,ClassName,StyleHex,ExStyleHex,FullPath\n";
+    out << "HWND;OriginalTitle;CurrentTitle;Process;PID;TID;Architecture;Priority;ClassName;StyleHex;ExStyleHex;FullPath\n";
 
     for (size_t idx : m_filteredIndices) {
         const WindowInfo& w = m_windows[idx];
@@ -1073,17 +1073,17 @@ bool GuiRenderer::ExportCurrentListToCsv() {
         std::snprintf(styleBuf, sizeof(styleBuf), "0x%08llX", static_cast<unsigned long long>(static_cast<uint32_t>(w.style)));
         std::snprintf(exStyleBuf, sizeof(exStyleBuf), "0x%08llX", static_cast<unsigned long long>(static_cast<uint32_t>(w.exStyle)));
 
-        out << EscapeCsvField(StrUtil::FormatHwndUtf8(w.hwnd, true)) << ','
-            << EscapeCsvField(w.originalTitleUtf8) << ','
-            << EscapeCsvField(w.currentTitleUtf8) << ','
-            << EscapeCsvField(w.exeNameUtf8) << ','
-            << w.pid << ','
-            << w.tid << ','
-            << EscapeCsvField(ArchToString(w.arch)) << ','
-            << EscapeCsvField(PriorityToString(w.priorityClass)) << ','
-            << EscapeCsvField(w.classNameUtf8) << ','
-            << EscapeCsvField(styleBuf) << ','
-            << EscapeCsvField(exStyleBuf) << ','
+        out << EscapeCsvField(StrUtil::FormatHwndUtf8(w.hwnd, true)) << ';'
+            << EscapeCsvField(w.originalTitleUtf8) << ';'
+            << EscapeCsvField(w.currentTitleUtf8) << ';'
+            << EscapeCsvField(w.exeNameUtf8) << ';'
+            << w.pid << ';'
+            << w.tid << ';'
+            << EscapeCsvField(ArchToString(w.arch)) << ';'
+            << EscapeCsvField(PriorityToString(w.priorityClass)) << ';'
+            << EscapeCsvField(w.classNameUtf8) << ';'
+            << EscapeCsvField(styleBuf) << ';'
+            << EscapeCsvField(exStyleBuf) << ';'
             << EscapeCsvField(w.fullPathUtf8) << '\n';
     }
 
