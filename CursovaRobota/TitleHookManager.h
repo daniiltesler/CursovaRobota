@@ -3,40 +3,30 @@
 #include "WindowData.h"
 #include "ProcessInspector.h"
 #include <unordered_map>
+#include <unordered_set>
 #include <deque>
 #include <string>
 #include <cstdint>
 
-// Менеджер перехоплення подій вікон через SetWinEventHook і безпечної зміни їхніх заголовків
+// Менеджер перехоплення подій вікон через SetWinEventHook і зміни їхніх заголовків
 class TitleHookManager {
 public:
     explicit TitleHookManager(const ProcessInspector& inspector);
     ~TitleHookManager();
 
-    // Забороняємо копіювання, бо клас володіє системними дескрипторами HWINEVENTHOOK
     TitleHookManager(const TitleHookManager&) = delete;
     TitleHookManager& operator=(const TitleHookManager&) = delete;
 
-    // Вказати HWND нашого власного вікна інспектора (для опції skipOwnWindow)
     void SetOwnWindow(HWND ownHwnd) { m_ownHwnd = ownHwnd; }
 
-    // Запуск перехоплення подій та початкова модифікація відкритих вікон
     bool Start(const TitleFormatSettings& settings);
-
-    // Зупинка хуків із опційним (за замовчуванням обов'язковим) відновленням заголовків
     void Stop(bool restoreTitles = true);
-
-    // Оновити формат приписки на льоту без перезапуску програми
     void UpdateSettings(const TitleFormatSettings& newSettings);
-
-    // Повернути всім зміненим вікнам їхні оригінальні заголовки
     size_t RestoreAllTitles();
 
-    // Ручна робота з одним конкретним вікном (для контекстного меню ПКМ)
     bool ApplyToSingleWindow(HWND hwnd);
     bool RestoreSingleWindow(HWND hwnd);
 
-    // Побудова рядка-попереднього перегляду для конструктора формату в інтерфейсі
     static std::string BuildPreviewUtf8(const TitleFormatSettings& settings);
 
     bool IsActive() const { return m_active; }
@@ -48,7 +38,6 @@ public:
     const std::deque<std::string>& GetEventLog() const { return m_eventLog; }
     void ClearEventLog() { m_eventLog.clear(); }
 
-    // Повертає true, якщо від останньої перевірки відбулися події створення/закриття/перейменування вікон
     bool ConsumeDataChangedFlag();
 
 private:
@@ -90,16 +79,12 @@ private:
 
     TitleFormatSettings m_settings{};
 
-    // Кеш вихідних заголовків для гарантованого відновлення
     std::unordered_map<HWND, std::wstring> m_originalTitles;
-    // Останній текст, який ми самі записали у вікно (захист від асинхронної рекурсії)
     std::unordered_map<HWND, std::wstring> m_lastAppliedTitles;
-    // Остання додана приписка для конкретного вікна (щоб прибирати дублікати)
     std::unordered_map<HWND, std::wstring> m_lastAppliedTags;
-    // Мітка часу останнього SetWindowTextW, щоб не сперечатися у циклі з агресивними вікнами
     std::unordered_map<HWND, ULONGLONG> m_lastWriteTick;
+    std::unordered_set<HWND> m_ignoredWindows;
 
-    // Невеликий журнал останніх перехоплених подій для відображення в UI
     std::deque<std::string> m_eventLog;
     static constexpr size_t kMaxLogEntries = 80;
 };

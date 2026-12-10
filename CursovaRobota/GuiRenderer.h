@@ -18,13 +18,8 @@ public:
     );
     ~GuiRenderer();
 
-    // Налаштування темної теми ImGui один раз після створення контексту
     void ApplyTheme() const;
-
-    // Викликається щокадру з головного циклу рендерингу
     void RenderFrame();
-
-    // Зняти червону рамку підсвічування, якщо вона ще активна при закритті програми
     void ClearActiveHighlight();
 
 private:
@@ -62,7 +57,6 @@ private:
     std::vector<WindowInfo> m_windows;
     std::vector<size_t> m_filteredIndices;
 
-    // Параметри пошуку та автооновлення таблиці
     char m_searchBuffer[256] = {};
     bool m_includeHiddenWindows = false;
     bool m_hideEmptyTitles = true;
@@ -71,31 +65,27 @@ private:
     float m_refreshIntervalSec = 1.5f;
     ULONGLONG m_lastRefreshTick = 0;
 
-    // Параметри сортування таблиці
-    int m_sortColumnId = 2; // за замовчуванням сортуємо за ім'ям процесу
+    int m_sortColumnId = 2;
     bool m_sortAscending = true;
 
-    // Обране вікно та його дерево дочірніх елементів
     HWND m_selectedHwnd = nullptr;
     HWND m_childTreeOwnerHwnd = nullptr;
     std::vector<ChildWindowInfo> m_childTree;
     HWND m_selectedChildHwnd = nullptr;
     ChildWindowInfo m_selectedChildCopy{};
     bool m_hasSelectedChild = false;
+    bool m_switchToChildTreeTab = false;
 
-    // Стан підсвічування вікна червоною рамкою
     bool m_highlightActive = false;
     HWND m_highlightHwnd = nullptr;
     RECT m_lastHighlightRect{ 0, 0, 0, 0 };
     ULONGLONG m_highlightEndTick = 0;
     ULONGLONG m_lastHighlightDrawTick = 0;
 
-    // Модальне вікно підтвердження завершення процесу
     bool m_openTerminateModal = false;
     DWORD m_pendingTerminatePid = 0;
     std::string m_pendingTerminateName;
 
-    // Нижній рядок повідомлень про останню дію
     std::string m_statusMessage;
     bool m_statusIsError = false;
 };

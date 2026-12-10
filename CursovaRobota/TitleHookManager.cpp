@@ -72,6 +72,7 @@ TitleHookManager::~TitleHookManager() {
 
 bool TitleHookManager::Start(const TitleFormatSettings& settings) {
     m_settings = settings;
+    m_ignoredWindows.clear();
 
     if (m_active) {
         ApplyToAllOpenWindows();
@@ -138,6 +139,7 @@ void TitleHookManager::Stop(bool restoreTitles) {
 
     bool wasActive = m_active;
     m_active = false;
+    m_ignoredWindows.clear();
 
     if (restoreTitles) {
         RestoreAllTitles();
@@ -217,6 +219,7 @@ bool TitleHookManager::ApplyToSingleWindow(HWND hwnd) {
     if (hwnd == nullptr || !IsWindow(hwnd)) {
         return false;
     }
+    m_ignoredWindows.erase(hwnd);
     bool ok = ApplyInternal(hwnd, true);
     if (ok) {
         m_dataChanged = true;
@@ -244,6 +247,7 @@ bool TitleHookManager::RestoreSingleWindow(HWND hwnd) {
     m_lastAppliedTitles.erase(hwnd);
     m_lastAppliedTags.erase(hwnd);
     m_lastWriteTick.erase(hwnd);
+    m_ignoredWindows.insert(hwnd);
     m_dataChanged = true;
 
     return ok;
@@ -288,6 +292,7 @@ void TitleHookManager::HandleWinEvent(DWORD event, HWND hwnd, LONG idObject, LON
         m_lastAppliedTitles.erase(hwnd);
         m_lastAppliedTags.erase(hwnd);
         m_lastWriteTick.erase(hwnd);
+        m_ignoredWindows.erase(hwnd);
 
         if (wasTracked) {
             ++m_eventsHandled;
@@ -355,6 +360,10 @@ bool TitleHookManager::IsEligibleTopLevelWindow(HWND hwnd) const {
         return false;
     }
     if (GetAncestor(hwnd, GA_ROOT) != hwnd) {
+        return false;
+    }
+
+    if (m_ignoredWindows.find(hwnd) != m_ignoredWindows.end()) {
         return false;
     }
 

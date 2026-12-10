@@ -608,6 +608,7 @@ void GuiRenderer::RenderRowContextMenu(const WindowInfo& info) {
     if (ImGui::MenuItem("Показати дочірні вікна")) {
         m_selectedHwnd = info.hwnd;
         RefreshChildTree(info.hwnd);
+        m_switchToChildTreeTab = true;
     }
 
     ImGui::Separator();
@@ -715,7 +716,11 @@ void GuiRenderer::RenderBottomInspector() {
             ImGui::EndTabItem();
         }
 
-        if (ImGui::BeginTabItem("Дочірні вікна")) {
+        ImGuiTabItemFlags childTabFlags = m_switchToChildTreeTab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        if (m_switchToChildTreeTab) {
+            m_switchToChildTreeTab = false;
+        }
+        if (ImGui::BeginTabItem("Дочірні вікна", nullptr, childTabFlags)) {
             RenderChildTreeTab(selected);
             ImGui::EndTabItem();
         }
