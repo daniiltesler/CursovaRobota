@@ -10,6 +10,7 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <string>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -204,9 +205,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         return 1;
     }
 
+    std::wstring windowTitle = StrUtil::Utf8ToWide("Інспектор вікон Windows - HWND / PID / TID");
     HWND hwnd = CreateWindowW(
         wc.lpszClassName,
-        L"Інспектор вікон Windows - HWND / PID / TID",
+        windowTitle.c_str(),
         WS_OVERLAPPEDWINDOW,
         100, 80,
         1320, 820,
