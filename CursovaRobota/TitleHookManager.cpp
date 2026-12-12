@@ -175,7 +175,7 @@ void TitleHookManager::UpdateSettings(const TitleFormatSettings& newSettings) {
         }
     }
     for (HWND hwnd : toRestore) {
-        RestoreSingleWindow(hwnd);
+        RestoreSingleWindow(hwnd, false);
     }
 
     ApplyToAllOpenWindows();
@@ -227,7 +227,7 @@ bool TitleHookManager::ApplyToSingleWindow(HWND hwnd) {
     return ok;
 }
 
-bool TitleHookManager::RestoreSingleWindow(HWND hwnd) {
+bool TitleHookManager::RestoreSingleWindow(HWND hwnd, bool addToIgnored) {
     auto it = m_originalTitles.find(hwnd);
     if (it == m_originalTitles.end()) {
         return false;
@@ -247,7 +247,9 @@ bool TitleHookManager::RestoreSingleWindow(HWND hwnd) {
     m_lastAppliedTitles.erase(hwnd);
     m_lastAppliedTags.erase(hwnd);
     m_lastWriteTick.erase(hwnd);
-    m_ignoredWindows.insert(hwnd);
+    if (addToIgnored) {
+        m_ignoredWindows.insert(hwnd);
+    }
     m_dataChanged = true;
 
     return ok;

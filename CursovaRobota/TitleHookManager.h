@@ -25,7 +25,7 @@ public:
     size_t RestoreAllTitles();
 
     bool ApplyToSingleWindow(HWND hwnd);
-    bool RestoreSingleWindow(HWND hwnd);
+    bool RestoreSingleWindow(HWND hwnd, bool addToIgnored = true);
 
     static std::string BuildPreviewUtf8(const TitleFormatSettings& settings);
 

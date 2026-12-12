@@ -32,6 +32,14 @@ namespace {
         return out;
     }
 
+    std::wstring ToLowerWide(const std::wstring& input) {
+        std::wstring out = input;
+        if (!out.empty()) {
+            CharLowerBuffW(out.data(), static_cast<DWORD>(out.size()));
+        }
+        return out;
+    }
+
     // Прибрати переноси рядків для таблиці
     std::string SanitizeSingleLine(const std::string& text, size_t maxLen = 120) {
         std::string res;
@@ -413,8 +421,8 @@ void GuiRenderer::RenderFormatBuilder() {
 
     if (edited != m_settings) {
         m_settings = edited;
+        m_hookManager.UpdateSettings(m_settings);
         if (m_hookManager.IsActive()) {
-            m_hookManager.UpdateSettings(m_settings);
             RefreshWindowList();
         }
     }
@@ -1113,9 +1121,9 @@ bool GuiRenderer::ContainsCaseInsensitive(const std::string& text, const std::st
     if (query.empty()) {
         return true;
     }
-    std::string lowerText = ToLowerAscii(text);
-    std::string lowerQuery = ToLowerAscii(query);
-    return lowerText.find(lowerQuery) != std::string::npos;
+    std::wstring lowerText = ToLowerWide(StrUtil::Utf8ToWide(text));
+    std::wstring lowerQuery = ToLowerWide(StrUtil::Utf8ToWide(query));
+    return lowerText.find(lowerQuery) != std::wstring::npos;
 }
 
 const WindowInfo* GuiRenderer::FindWindowByHwnd(HWND hwnd) const {
